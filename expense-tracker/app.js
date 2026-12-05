@@ -50,7 +50,8 @@
     { key: "服飾",        color: "var(--c-clothes)", countsTowardPL: true,  keywords: ["衣服","鞋子","包包","飾品","服飾","買衣","uniqlo","zara","gu","outlet","帽子","襪子"] },
     { key: "奢侈品",       color: "var(--c-luxury)",  countsTowardPL: true,  keywords: ["精品","名牌","珠寶","手錶","lv","gucci","chanel","奢侈","名錶","限量"] },
     { key: "投資",        color: "var(--c-invest)",  countsTowardPL: true,  keywords: ["買股","股票","定期定額","etf","基金","加碼","進場","證券","期貨","入手股","買進"] },
-    { key: "調整",        color: "var(--c-adjust)",  countsTowardPL: false, keywords: ["調整","校正","更正","餘額調整","結餘調整","對帳","初始餘額","期初"] }
+    { key: "調整",        color: "var(--c-adjust)",  countsTowardPL: false, keywords: ["調整","校正","更正","餘額調整","結餘調整","對帳","初始餘額","期初"] },
+    { key: "代墊款支出",   color: "var(--c-reimburse)", countsTowardPL: false, keywords: [] }
   ];
   // 這些是「內建」分類，程式碼更新時會調整；使用者也可以在「分類關鍵字」
   // 設定裡自行新增專屬關鍵字，或整個新增自己的分類（都存在 state 裡、
@@ -367,6 +368,7 @@
       if (typeof r.done !== "boolean") r.done = false;
       if (r.lastTxId === undefined) r.lastTxId = null;
       if (r.note === undefined) r.note = "";
+      if (r.direction !== "owed_to_me" && r.direction !== "i_owe") r.direction = "owed_to_me";
     });
   }
 
@@ -1355,7 +1357,7 @@
     });
   }
 
-  const LIFE_EXCLUDED_CATEGORIES = ["投資", "調整", "代墊款收入"];
+  const LIFE_EXCLUDED_CATEGORIES = ["投資", "調整", "代墊款收入", "代墊款支出"];
 
   // 一般生活支出的「原始」交易（未扣代墊款收入），不含投資／調整，
   // 其他分類也尊重使用者在「管理分類」裡對 countsTowardPL 的覆寫。
@@ -2748,61 +2750,122 @@
 
   document.getElementById("addDcaBtn").addEventListener("click", () => openDcaModal(null));
 
-  /* ================= 別人欠我的錢（應收款項） =================
-     同一個人可能分好幾次欠錢（今天茶葉蛋 30 元、隔天模型 900 元），
-     每一筆都用「一筆一筆記」的方式各自存成一筆 receivable（debtor／
-     note／amount／date），不用使用者自己手動加總——畫面上依照 debtor
-     這個欄位的文字完全相同，把還沒收款的紀錄自動分組、加總顯示
-     （groupPendingReceivables()），對方還錢時一次把該對象名下目前所有
-     未收款的項目一起結清、合記一筆交易。跟週期性繳費／定期定額不一樣
-     的地方：這是一次性的待辦，沒有「每月重置」。對方還款時選的收款
-     方式／帳戶，直接沿用「代墊款收入」那套既有邏輯：記一筆分類「代墊
-     款收入」的收入（item 固定寫「{對象}還款」，例如「Jerry還款」），
-     不計入一般收入、可選要抵減哪個生活支出分類，統計/圖表排除的規則
-     完全沿用 computeLifeStats()，不另外寫一套。
+  /* ================= 代墊款（雙向：別人欠我／我欠別人） =================
+     同一個人可能分好幾次欠錢，也可能兩個方向都有（他欠我飯錢、我欠他
+     車票錢），每一筆都用「一筆一筆記」的方式各自存成一筆 receivable
+     （debtor／note／amount／date／direction），direction 是
+     "owed_to_me"（他欠我）或 "i_owe"（我欠他）。畫面上依照 debtor
+     這個欄位的文字完全相同，把還沒結清的紀錄自動分組、兩個方向互相
+     抵銷後顯示「淨額」（groupPendingReceivables()）——欠得比較多的
+     一方要還淨額給另一方，不用使用者自己心算。
+     結清時依淨額方向記一筆交易：淨額為正（他欠我比較多）記一筆分類
+     「代墊款收入」的收入，不計入一般收入，可選要抵減哪個生活支出
+     分類，沿用既有邏輯；淨額為負（我欠他比較多）記一筆分類「代墊款
+     支出」的支出，一樣不計入一般生活支出統計，因為這筆錢在記錄當下
+     沒有先被記成一筆生活支出（是對方先代墊的），結清當下才是真正的
+     金流，但仍視為債務償還、不是新的消費，所以排除在統計之外。淨額
+     剛好等於 0（兩邊互相抵銷）則不記任何交易，直接把這些項目標記
+     結清。結清後可以匯出一份文字明細給對方看，也可以隨時在清單上
+     直接匯出、不用等到結清。
      結清後的紀錄不會留在這張卡片裡（已經變成一筆正常的交易了）；如果
-     勾錯想復原，跟其他交易一樣去「歷史記帳紀錄」把那筆「{對象}還款」
+     勾錯想復原，跟其他交易一樣去「歷史記帳紀錄」把那筆還款/付款交易
      刪掉即可——deleteTransaction() 看到 tx.receivableIds 會自動把這些
-     項目的已收款狀態解除，不需要在這裡另外做一套復原 UI。 */
+     項目的已結清狀態解除，不需要在這裡另外做一套復原 UI（淨額為 0、
+     沒有建立交易的結清則沒有這條復原路徑，是刻意不處理的邊角情況）。 */
+
+  // 選對象時可以直接選過去用過的名字，不用每次都重新打一次——依
+  // receivables 陣列目前的順序取不重複的 debtor（新增是 unshift 到
+  // 最前面，所以最近用過的名字會排在前面）。
+  function knownDebtors() {
+    const seen = new Set();
+    const list = [];
+    state.receivables.forEach(r => {
+      if (!seen.has(r.debtor)) { seen.add(r.debtor); list.push(r.debtor); }
+    });
+    return list;
+  }
+
   function openReceivableModal(existing) {
-    openModal({
-      title: existing ? "編輯應收款項" : "新增應收款項",
-      fields: [
-        { key: "debtor", label: "對象是誰", type: "text", placeholder: "" },
-        { key: "note", label: "因為什麼事", type: "text", placeholder: "" },
-        { key: "amount", label: "金額", type: "number", placeholder: "" }
-      ],
-      initial: existing ? { debtor: existing.debtor, note: existing.note, amount: existing.amount } : null,
-      onSave: (v) => {
-        if (!v.debtor) return;
-        const amount = parseFloat(v.amount);
-        if (!amount || amount <= 0) return;
-        if (existing) {
-          existing.debtor = v.debtor;
-          existing.note = v.note;
-          existing.amount = amount;
-        } else {
-          state.receivables.unshift({
-            id: uid(),
-            debtor: v.debtor,
-            note: v.note,
-            amount,
-            date: new Date().toISOString().slice(0, 10),
-            done: false,
-            lastTxId: null
-          });
-        }
-        renderReceivables();
+    let direction = existing ? existing.direction : "owed_to_me";
+    const debtors = knownDebtors();
+    const existingDebtorKnown = existing && debtors.includes(existing.debtor);
+
+    modalBody.innerHTML = `
+      <h3>${existing ? "編輯代墊款項目" : "新增代墊款項目"}</h3>
+      <div class="type-toggle" id="recvDirToggle">
+        <button type="button" class="type-btn ${direction === "owed_to_me" ? "active" : ""}" data-dir="owed_to_me">他欠我</button>
+        <button type="button" class="type-btn ${direction === "i_owe" ? "active" : ""}" data-dir="i_owe">我欠他</button>
+      </div>
+      <label class="field-label">對象是誰</label>
+      ${debtors.length ? `
+      <select id="recvDebtorSelect" class="text-input">
+        ${debtors.map(d => `<option value="${escapeAttr(d)}" ${existing && existing.debtor === d ? "selected" : ""}>${escapeHtml(d)}</option>`).join("")}
+        <option value="__new__" ${existing && !existingDebtorKnown ? "selected" : ""}>+ 新增對象</option>
+      </select>` : ""}
+      <input id="recvDebtorNew" class="text-input" placeholder="輸入對象名稱" style="margin-top:8px;${debtors.length && (!existing || existingDebtorKnown) ? "display:none;" : ""}" value="${existing && !existingDebtorKnown ? escapeAttr(existing.debtor) : ""}">
+      <label class="field-label">因為什麼事</label>
+      <input id="recvNote" class="text-input" value="${existing ? escapeAttr(existing.note || "") : ""}">
+      <label class="field-label">金額</label>
+      <input id="recvAmount" class="text-input" type="number" min="0" value="${existing ? existing.amount : ""}">
+      <p class="hint-text" id="recvHint"></p>
+      <div class="modal-actions">
+        <button class="btn-cancel" id="recvCancelBtn">取消</button>
+        <button class="btn-save" id="recvSaveBtn">儲存</button>
+      </div>`;
+    modalOverlay.classList.add("open");
+
+    modalBody.querySelector("#recvDirToggle").addEventListener("click", (e) => {
+      const btn = e.target.closest(".type-btn");
+      if (!btn) return;
+      direction = btn.getAttribute("data-dir");
+      modalBody.querySelector("#recvDirToggle").querySelectorAll(".type-btn").forEach(b => b.classList.toggle("active", b === btn));
+    });
+
+    const selectEl = modalBody.querySelector("#recvDebtorSelect");
+    const newInput = modalBody.querySelector("#recvDebtorNew");
+    if (selectEl) {
+      selectEl.addEventListener("change", () => {
+        newInput.style.display = selectEl.value === "__new__" ? "" : "none";
+        if (selectEl.value === "__new__") newInput.focus();
+      });
+    }
+
+    modalBody.querySelector("#recvCancelBtn").addEventListener("click", closeModal);
+    modalBody.querySelector("#recvSaveBtn").addEventListener("click", () => {
+      const hint = modalBody.querySelector("#recvHint");
+      const debtor = (selectEl && selectEl.value !== "__new__") ? selectEl.value : newInput.value.trim();
+      if (!debtor) { hint.textContent = "請選擇或輸入對象"; return; }
+      const note = modalBody.querySelector("#recvNote").value.trim();
+      const amount = parseFloat(modalBody.querySelector("#recvAmount").value);
+      if (!amount || amount <= 0) { hint.textContent = "請輸入有效金額"; return; }
+
+      if (existing) {
+        existing.debtor = debtor;
+        existing.note = note;
+        existing.amount = amount;
+        existing.direction = direction;
+      } else {
+        state.receivables.unshift({
+          id: uid(),
+          debtor, note, amount, direction,
+          date: new Date().toISOString().slice(0, 10),
+          done: false,
+          lastTxId: null
+        });
       }
+      closeModal();
+      renderReceivables();
+      saveState(state);
     });
   }
 
   document.getElementById("addReceivableBtn").addEventListener("click", () => openReceivableModal(null));
 
-  // 把還沒收款的應收款項，依「對象是誰」這個欄位的文字完全相同分組、
-  // 加總——同一個人分好幾次欠的錢，不用使用者自己手動加，這裡自動幫
-  // 他加總。依陣列目前的順序分組（新增是 unshift 到最前面，所以最近
-  // 新增過款項的對象會排在最前面）。
+  // 把還沒結清的代墊款項，依「對象是誰」這個欄位的文字完全相同分組，
+  // 兩個方向互相抵銷算出淨額（他欠我的算加、我欠他的算減）——同一個人
+  // 欠來欠去，不用使用者自己心算,這裡自動幫他算好淨額。依陣列目前的
+  // 順序分組（新增是 unshift 到最前面，所以最近新增過款項的對象會排
+  // 在最前面）。
   function groupPendingReceivables() {
     const order = [];
     const byDebtor = {};
@@ -2811,26 +2874,51 @@
       if (!byDebtor[r.debtor]) { byDebtor[r.debtor] = []; order.push(r.debtor); }
       byDebtor[r.debtor].push(r);
     });
-    return order.map(debtor => ({
-      debtor,
-      entries: byDebtor[debtor],
-      total: byDebtor[debtor].reduce((s, r) => s + r.amount, 0)
-    }));
+    return order.map(debtor => {
+      const entries = byDebtor[debtor];
+      const net = entries.reduce((s, r) => s + (r.direction === "i_owe" ? -r.amount : r.amount), 0);
+      return { debtor, entries, net };
+    });
   }
 
-  // 對方還錢時按掉勾選框：一次結清這個對象名下「目前」所有未收款的
-  // 項目（entries），選收款方式（現金／銀行帳戶，不能收到信用卡裡），
-  // 可選要抵減哪個生活支出分類——如果好幾筆的備註文字用既有的
-  // categorize() 都猜到同一個生活分類，就幫忙預選那個分類；猜出來的
-  // 分類不一致（例如這次同時結清「午餐」跟「電影」），就不要亂猜，
-  // 顯示「未指定」讓使用者自己選，使用者永遠可以自己改選，不是強制
-  // 套用。
+  // 結清一個對象名下「目前」所有未結清的項目（entries，可能兩個方向
+  // 都有），依淨額方向決定是收款還是付款：淨額為正（他欠我比較多）
+  // 走收款流程（可選收款方式／抵減哪個生活支出分類，沿用既有代墊款
+  // 收入邏輯）；淨額為負（我欠他比較多）走付款流程（選付款方式，
+  // 信用卡也可以付，記一筆「代墊款支出」）；淨額剛好 0 就不用選金流，
+  // 直接標記結清。不管哪種情況都提供「📋 匯出明細」，可以在結清前
+  // 先匯出，也可以結清完再匯出——結清後會自動開啟明細視窗。
   function openReceivableSettleModal(debtor, entries) {
-    const total = entries.reduce((s, r) => s + r.amount, 0);
-    const methodOptions = `<option value="cash">現金</option>` +
-      (state.accounts.length ? `<optgroup label="銀行帳戶">` + state.accounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join("") + `</optgroup>` : "");
+    const net = entries.reduce((s, r) => s + (r.direction === "i_owe" ? -r.amount : r.amount), 0);
 
-    const guesses = [...new Set(entries.map(r => (r.note ? categorize(r.note) : null)).filter(Boolean))];
+    if (net === 0) {
+      modalBody.innerHTML = `
+        <h3>${escapeHtml(debtor)} 結清</h3>
+        <p class="confirm-message">這幾筆兩個方向互相抵銷後淨額剛好是 $0，不需要任何金流，按下「確定結清」就會把這 ${entries.length} 筆都標記為已結清。</p>
+        <div class="modal-actions">
+          <button class="btn-cancel" id="recvSettleCancelBtn">取消</button>
+          <button class="btn-save" id="recvSettleExportBtn">📋 匯出明細</button>
+          <button class="btn-save" id="recvSettleConfirmBtn">確定結清</button>
+        </div>`;
+      modalOverlay.classList.add("open");
+      modalBody.querySelector("#recvSettleCancelBtn").addEventListener("click", closeModal);
+      modalBody.querySelector("#recvSettleExportBtn").addEventListener("click", () => {
+        openReceivableExportModal(debtor, entries, net, () => openReceivableSettleModal(debtor, entries));
+      });
+      modalBody.querySelector("#recvSettleConfirmBtn").addEventListener("click", () => {
+        entries.forEach(r => { r.done = true; });
+        closeModal();
+        renderReceivables();
+        saveState(state);
+        openReceivableExportModal(debtor, entries, net, null);
+      });
+      return;
+    }
+
+    const isIncome = net > 0;
+    const amount = Math.abs(net);
+
+    const guesses = [...new Set(entries.filter(r => r.direction !== "i_owe").map(r => (r.note ? categorize(r.note) : null)).filter(Boolean))];
     const guessedCategory = guesses.length === 1 ? guesses[0] : null;
     const reimburseOptions = `<option value="">未指定</option>` +
       lifeExpenseCategories().map(c => `<option value="${escapeAttr(c.key)}" ${c.key === guessedCategory ? "selected" : ""}>${escapeHtml(c.key)}</option>`).join("");
@@ -2838,51 +2926,105 @@
     const entryRows = entries.map(r => `
       <li class="list-item">
         <div class="item-main">
-          <div class="item-title">${r.note ? escapeHtml(r.note) : "（無備註）"}</div>
+          <div class="item-title">${r.direction === "i_owe" ? "我欠" : "欠我"}・${r.note ? escapeHtml(r.note) : "（無備註）"}</div>
           <div class="item-sub">${escapeHtml(r.date)}</div>
         </div>
-        <div class="item-amount">${money(r.amount)}</div>
+        <div class="item-amount${r.direction === "i_owe" ? "" : " income"}">${r.direction === "i_owe" ? "-" : "+"}${money(r.amount)}</div>
       </li>`).join("");
 
     modalBody.innerHTML = `
-      <h3>${escapeHtml(debtor)} 已還款</h3>
-      <p class="hint-text" style="margin:0 0 8px;">共 ${entries.length} 筆，合計 ${money(total)}</p>
+      <h3>${escapeHtml(debtor)} ${isIncome ? "已還款" : "付款給他"}</h3>
+      <p class="hint-text" style="margin:0 0 8px;">共 ${entries.length} 筆，淨額 ${isIncome ? `${escapeHtml(debtor)} 要還你` : `你要還 ${escapeHtml(debtor)}`} ${money(amount)}</p>
       <ul class="plain-list modal-scroll-list">${entryRows}</ul>
-      <label class="field-label">收款方式</label>
-      <select id="receivablePayMethod" class="text-input">${methodOptions}</select>
+      <label class="field-label">${isIncome ? "收款方式" : "付款方式"}</label>
+      <select id="receivablePayMethod" class="text-input"></select>
+      ${isIncome ? `
       <label class="field-label">抵減哪個生活支出分類？</label>
-      <select id="receivablePayCategory" class="text-input">${reimburseOptions}</select>
-      <p class="hint-text">這筆錢會加入你選的帳戶餘額，但不計入一般收入，交易紀錄會寫成「${escapeHtml(debtor)}還款」。</p>
+      <select id="receivablePayCategory" class="text-input">${reimburseOptions}</select>` : ""}
+      <p class="hint-text" id="receivablePayHint"></p>
       <div class="modal-actions">
         <button class="btn-cancel" id="receivablePayCancelBtn">取消</button>
-        <button class="btn-save" id="receivablePaySaveBtn">確認收款</button>
+        <button class="btn-save" id="receivablePayExportBtn">📋 匯出明細</button>
+        <button class="btn-save" id="receivablePaySaveBtn">${isIncome ? "確認收款" : "確認付款"}</button>
       </div>`;
     modalOverlay.classList.add("open");
 
+    renderPaymentOptions(modalBody.querySelector("#receivablePayMethod"), { excludeCards: isIncome });
+
     modalBody.querySelector("#receivablePayCancelBtn").addEventListener("click", closeModal);
+    modalBody.querySelector("#receivablePayExportBtn").addEventListener("click", () => {
+      openReceivableExportModal(debtor, entries, net, () => openReceivableSettleModal(debtor, entries));
+    });
     modalBody.querySelector("#receivablePaySaveBtn").addEventListener("click", () => {
       const paymentId = modalBody.querySelector("#receivablePayMethod").value;
-      const reimburseFor = modalBody.querySelector("#receivablePayCategory").value || null;
+      const reimburseFor = isIncome ? (modalBody.querySelector("#receivablePayCategory").value || null) : null;
 
       const tx = {
         id: uid(),
-        type: "income",
+        type: isIncome ? "income" : "expense",
         date: new Date().toISOString().slice(0, 10),
-        item: `${debtor}還款`,
-        amount: total,
-        category: "代墊款收入",
+        item: isIncome ? `${debtor}還款` : `還${debtor}`,
+        amount,
+        category: isIncome ? "代墊款收入" : "代墊款支出",
         paymentId,
         reimburseFor,
         receivableIds: entries.map(r => r.id)
       };
       state.transactions.unshift(tx);
-      applyPaymentDelta(paymentId, tx.amount, -1);
+      applyPaymentDelta(paymentId, amount, isIncome ? -1 : 1);
 
       entries.forEach(r => { r.done = true; r.lastTxId = tx.id; });
 
       closeModal();
-      renderReceivables(); renderHome(); renderChart(); renderAccounts(); renderWaterLevel();
+      renderReceivables(); renderHome(); renderChart(); renderAccounts(); renderCards(); renderWaterLevel();
       saveState(state);
+      openReceivableExportModal(debtor, entries, net, null);
+    });
+  }
+
+  // 把這個對象目前這批代墊款項目（不管結清前或結清後）整理成一段純
+  // 文字，方便複製貼給對方看對帳——逐筆列出日期、方向、備註、金額，
+  // 最後一行是淨額結論。
+  function buildReceivableStatementText(debtor, entries, net) {
+    const lines = [];
+    lines.push(`「${debtor} 代墊款明細」`);
+    entries.slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).forEach(r => {
+      const sign = r.direction === "i_owe" ? "-" : "+";
+      const who = r.direction === "i_owe" ? "我欠他" : "他欠我";
+      lines.push(`${r.date} ${who}${r.note ? `・${r.note}` : ""}：${sign}${fmt.format(Math.round(r.amount))}元`);
+    });
+    lines.push("");
+    if (net > 0) lines.push(`淨額：${debtor} 要還我 ${fmt.format(Math.round(net))}元`);
+    else if (net < 0) lines.push(`淨額：我要還 ${debtor} ${fmt.format(Math.round(-net))}元`);
+    else lines.push(`淨額：互相抵銷，兩不相欠`);
+    return lines.join("\n") + "\n";
+  }
+
+  function openReceivableExportModal(debtor, entries, net, onBack) {
+    const text = buildReceivableStatementText(debtor, entries, net);
+    modalBody.innerHTML = `
+      <h3>${escapeHtml(debtor)} 代墊款明細</h3>
+      <textarea id="recvExportTextArea" class="text-input export-textarea" rows="8" readonly>${escapeHtml(text)}</textarea>
+      <p class="hint-text" id="recvExportHint"></p>
+      <div class="modal-actions">
+        <button class="btn-cancel" id="recvExportBackBtn">${onBack ? "返回" : "關閉"}</button>
+        <button class="btn-save" id="recvExportCopyBtn">📋 複製文字</button>
+      </div>`;
+    modalOverlay.classList.add("open");
+
+    const hint = modalBody.querySelector("#recvExportHint");
+    modalBody.querySelector("#recvExportBackBtn").addEventListener("click", () => {
+      if (onBack) onBack(); else closeModal();
+    });
+    modalBody.querySelector("#recvExportCopyBtn").addEventListener("click", async () => {
+      const ta = modalBody.querySelector("#recvExportTextArea");
+      ta.select();
+      try {
+        await navigator.clipboard.writeText(text);
+        hint.textContent = "已複製到剪貼簿 ✓";
+      } catch (e) {
+        hint.textContent = "自動複製失敗，文字已幫你全選好，用 Ctrl/Cmd+C 手動複製吧";
+      }
     });
   }
 
@@ -2894,29 +3036,38 @@
     const groups = groupPendingReceivables();
     empty.style.display = groups.length ? "none" : "block";
 
-    list.innerHTML = groups.map(g => `
+    list.innerHTML = groups.map(g => {
+      const netColor = g.net > 0 ? "var(--safe)" : g.net < 0 ? "var(--danger)" : "var(--text-faint)";
+      const netLabel = g.net > 0 ? "要還你" : g.net < 0 ? "你要還他" : "已互相抵銷";
+      return `
       <li class="receivable-group">
         <div class="recurring-item receivable-group-head">
-          <button class="checkbox" data-toggle-group="${escapeAttr(g.debtor)}" aria-label="標記已收款"></button>
+          <button class="checkbox" data-toggle-group="${escapeAttr(g.debtor)}" aria-label="結清"></button>
           <div class="recurring-main">
             <div class="recurring-name">${escapeHtml(g.debtor)}</div>
-            <div class="recurring-sub">${g.entries.length} 筆未收款</div>
+            <div class="recurring-sub">${netLabel}・共 ${g.entries.length} 筆</div>
           </div>
-          <div class="recurring-amount">${money(g.total)}</div>
+          <div class="recurring-amount" style="color:${netColor};">${money(Math.abs(g.net))}</div>
+          <div class="recurring-actions">
+            <button class="item-edit" data-export-group="${escapeAttr(g.debtor)}" aria-label="匯出明細">📋</button>
+          </div>
         </div>
         <ul class="receivable-entries">
           ${g.entries.map(r => `
             <li class="receivable-entry">
-              <span class="receivable-entry-note">${r.note ? escapeHtml(r.note) : "（無備註）"} · ${escapeHtml(r.date)}</span>
-              <span class="receivable-entry-amount">${money(r.amount)}</span>
+              <span class="receivable-entry-note">${r.direction === "i_owe" ? "我欠" : "欠我"}・${r.note ? escapeHtml(r.note) : "（無備註）"} · ${escapeHtml(r.date)}</span>
+              <span class="receivable-entry-amount" style="color:${r.direction === "i_owe" ? "var(--danger)" : "var(--text-primary)"};">${r.direction === "i_owe" ? "-" : "+"}${money(r.amount)}</span>
               <button class="item-edit" data-edit-receivable="${r.id}" aria-label="編輯">✎</button>
               <button class="item-delete" data-del-receivable="${r.id}" aria-label="刪除">✕</button>
             </li>`).join("")}
         </ul>
-      </li>`).join("");
+      </li>`;
+    }).join("");
 
-    document.getElementById("receivableTotal").textContent =
-      money(groups.reduce((s, g) => s + g.total, 0));
+    const totalNet = groups.reduce((s, g) => s + g.net, 0);
+    const totalEl = document.getElementById("receivableTotal");
+    totalEl.textContent = (totalNet === 0 ? "" : totalNet > 0 ? "+" : "-") + money(Math.abs(totalNet));
+    totalEl.style.color = totalNet > 0 ? "var(--safe)" : totalNet < 0 ? "var(--danger)" : "var(--text-primary)";
 
     list.querySelectorAll("[data-toggle-group]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -2925,12 +3076,21 @@
         if (entries.length) openReceivableSettleModal(debtor, entries);
       });
     });
+    list.querySelectorAll("[data-export-group]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const debtor = btn.getAttribute("data-export-group");
+        const entries = state.receivables.filter(r => r.debtor === debtor && !r.done);
+        if (!entries.length) return;
+        const net = entries.reduce((s, r) => s + (r.direction === "i_owe" ? -r.amount : r.amount), 0);
+        openReceivableExportModal(debtor, entries, net, null);
+      });
+    });
     list.querySelectorAll("[data-del-receivable]").forEach(btn => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-del-receivable");
         const r = state.receivables.find(x => x.id === id);
         if (!r) return;
-        confirmDelete(`「${escapeHtml(r.debtor)}${r.note ? `・${escapeHtml(r.note)}` : ""}」（${money(r.amount)}）這筆應收款項刪除後無法復原。`, () => {
+        confirmDelete(`「${escapeHtml(r.debtor)}${r.note ? `・${escapeHtml(r.note)}` : ""}」（${money(r.amount)}）這筆代墊款項目刪除後無法復原。`, () => {
           state.receivables = state.receivables.filter(x => x.id !== id);
           renderReceivables();
           saveState(state);
@@ -3367,7 +3527,7 @@
 
         <h4>📝 待辦（週期性繳費）</h4>
         <ul>
-          <li>「代墊款」：+新增時填對象是誰、因為什麼事（選填，像記事本一樣打字就好）、金額；同一個人欠好幾次就一筆一筆記，系統會自動依對象分組加總（不用自己手動加）。對方還錢後按掉名字旁的勾選框，會一次結清這個人名下目前所有未收款的項目：選收款方式（現金／銀行帳戶）、可選要抵減哪個生活支出分類，就會自動記一筆「{對象}還款」的代墊款收入（不計入一般收入），帳戶餘額同步增加；勾錯了，跟其他交易一樣到「歷史記帳紀錄」把那筆「{對象}還款」刪掉，應收款項會自動還原</li>
+          <li>「代墊款」：可以記「他欠我」也可以記「我欠他」，對象從選單選過去用過的名字就好，不用每次重打；同一個人欠來欠去，系統會自動兩個方向互相抵銷算出淨額。點名字旁的勾選框結清：淨額他欠你比較多就走收款流程（選收款方式、可選抵減哪個生活支出分類，記一筆代墊款收入），淨額你欠他比較多就走付款流程（選付款方式，記一筆代墊款支出），剛好抵銷則不用選金流，兩者都不計入一般生活收支統計；結清時可以按「📋 匯出明細」把這筆帳整理成文字複製給對方看，清單上也隨時能單獨匯出某個對象的明細；勾錯了，跟其他交易一樣到「歷史記帳紀錄」把那筆還款/付款紀錄刪掉，代墊款項目會自動還原</li>
           <li>新增固定要繳的項目，設定每月幾號重置為未繳納</li>
           <li>可以選「手動勾選」（自己按已繳、選付款方式）或「自動扣款」（先設定好扣款方式跟要扣到哪個月，時間一到系統自動記一筆，不用自己按）</li>
           <li>「本月帳戶水位提醒」會自動加總這個月每個帳戶會被自動扣款/定期定額扣走多少錢，提醒你那個帳戶至少要留多少</li>
@@ -3378,7 +3538,7 @@
         <ul>
           <li>可以幫既有分類新增自訂關鍵字，讓自動判斷更準；「投資」分類的關鍵字（含「期貨」）優先判斷，不會被其他分類的關鍵字搶走</li>
           <li>也可以整個新增自己的分類，用色票、滑動調色盤或直接輸入色號自訂顏色</li>
-          <li>每個分類（內建、自訂都可以）都能設定「是否計入本月支出/收入統計」；「投資」「調整」「代墊款收入」一律獨立統計、不會出現在生活收支或圖表裡，這裡的開關對這三個沒有作用</li>
+          <li>每個分類（內建、自訂都可以）都能設定「是否計入本月支出/收入統計」；「投資」「調整」「代墊款收入」「代墊款支出」一律獨立統計、不會出現在生活收支或圖表裡，這裡的開關對這四個沒有作用</li>
         </ul>
 
         ${guideSyncSection()}
