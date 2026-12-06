@@ -510,10 +510,16 @@ body{
 }
 .total-row strong{ color: var(--text-primary); font-size: 16px; }
 
-/* 首頁「本月生活結餘」：跟其他頁籤的總計列（帳戶總餘額、信用卡未出帳
-   合計等）放在一起看起來太搶眼，縮小一點讓它跟上面摘要卡的層級更接近 */
-.total-row-sm{ margin-top: 2px; padding-top: 8px; font-size: 12px; }
-.total-row-sm strong{ font-size: 13px; }
+/* 首頁「本月生活結餘」：這個格子本身（上面摘要卡 + 這行）看起來比
+   其他頁籤的總計列大一圈，把上下的留白收緊一點 */
+.total-row-sm{ margin-top: 2px; padding-top: 8px; }
+
+/* 下面那行「原始生活支出...」提示文字只有在有代墊款收入時才會出現
+   文字，平常是空的——.hint-text 原本的 min-height 是為了避免「文字
+   突然出現/消失時版面跳動」，但在這裡平常根本沒有文字，卻還是留了
+   一截空白，讓整個格子看起來下面留白太多。改成「沒有文字時完全不
+   佔位，有文字時才留空間」。 */
+.hint-text-tight:empty{ min-height: 0; margin: 0; }
 
 .section-actions{ display: flex; align-items: center; gap: 8px; }
 
