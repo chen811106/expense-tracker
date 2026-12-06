@@ -145,11 +145,19 @@
     return INCOME_FALLBACK_CATEGORY;
   }
 
+  // 「生活收支」統計排除的分類：投資／調整各自獨立統計，代墊款收入／
+  // 代墊款支出是債務的收付、不是真正賺到或花掉的錢。要宣告在這裡（而
+  // 不是等到 computeLifeStats 那一段才宣告）：下面 lifeExpenseCategories()
+  // 在模組初始化時就會被同步呼叫一次（渲染「抵減哪個生活支出分類」
+  // 預設選項），比它晚宣告會踩到 const 的暫時死區。
+  const LIFE_EXCLUDED_CATEGORIES = ["投資", "調整", "代墊款收入", "代墊款支出"];
+
   // 「代墊款收入」可以指定「抵減哪個生活支出分類」，選項只能是一般生活
-  // 分類，不能選投資或調整——這兩個本來就是分開統計的，不該被代墊款
-  // 影響。
+  // 分類，不能選 LIFE_EXCLUDED_CATEGORIES 裡那些本來就分開統計、不會
+  // 出現在生活支出圖表裡的分類——選了也沒有對應的原始支出可以抵減，
+  // 只會被當成「資料配對不到」警示。
   function lifeExpenseCategories() {
-    return allCategories().filter(c => c.key !== "投資" && c.key !== "調整");
+    return allCategories().filter(c => !LIFE_EXCLUDED_CATEGORIES.includes(c.key));
   }
 
   // 使用者自訂分類沒有固定的 CSS 色票可以用，新增時從這個小色盤依序輪流
@@ -501,9 +509,33 @@
       }
       // 同理，只在捲動位置被平台同步意外歸零時才拉回來；使用者自己在
       // 等待發布完成的這段時間捲去別的地方，不要打斷他、把畫面拉走。
-      const contentElAfter = document.querySelector(".content");
-      if (contentElAfter && contentElAfter.scrollTop === 0 && scrollTop > 0) {
-        contentElAfter.scrollTop = scrollTop;
+      // 平台把畫面同步回最新版本的動作不保證跟 publish() 這個 promise
+      // resolve 同步完成——有時候晚一點點才真的把 .content 捲動位置
+      // 歸零，只在這裡檢查一次會抓不到，過一下子使用者就看到畫面自己
+      // 跳回頂端（這就是這個毛病一直斷斷續續又出現的原因）。改成接下來
+      // 這一小段時間內持續盯著：只要還是原本那個 scrollTop 被歸零，就
+      // 立刻拉回去；一旦偵測到使用者自己造成的 scroll（捲動位置變成
+      // 不是 0、也不是我們剛拉回去的那個值），代表使用者自己接手了，
+      // 立刻停止、不再插手。
+      if (scrollTop > 0) {
+        const watchEl = document.querySelector(".content");
+        if (watchEl) {
+          let watching = true;
+          const onUserScroll = () => {
+            if (watchEl.scrollTop !== 0 && watchEl.scrollTop !== scrollTop) watching = false;
+          };
+          watchEl.addEventListener("scroll", onUserScroll, { passive: true });
+          const deadline = Date.now() + 1500;
+          const tick = () => {
+            if (!watching || Date.now() > deadline) {
+              watchEl.removeEventListener("scroll", onUserScroll);
+              return;
+            }
+            if (watchEl.scrollTop === 0) watchEl.scrollTop = scrollTop;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }
       }
     }
   }
@@ -1357,8 +1389,6 @@
     });
   }
 
-  const LIFE_EXCLUDED_CATEGORIES = ["投資", "調整", "代墊款收入", "代墊款支出"];
-
   // 一般生活支出的「原始」交易（未扣代墊款收入），不含投資／調整，
   // 其他分類也尊重使用者在「管理分類」裡對 countsTowardPL 的覆寫。
   function lifeExpenseTxs(offset) {
@@ -1724,7 +1754,7 @@
     // 的「本月投資資金流向」，代墊款收入不是真正的收入，兩者都不該
     // 出現在這張「這個月收入從哪來」的圖裡，跟生活支出那張的排除邏輯
     // 一致。
-    const incomeCategories = allIncomeCategories().filter(c => c.key !== "投資" && c.key !== "調整");
+    const incomeCategories = allIncomeCategories().filter(c => !LIFE_EXCLUDED_CATEGORIES.includes(c.key));
     const incomeTotals = categoryTotals(lifeIncomeTxs(chartMonthOffset));
     renderDonutChart({
       svgId: "donutChartIncome", totalId: "donutTotalIncome", legendId: "chartLegendIncome", emptyId: "chartEmptyIncome", type: "income",
