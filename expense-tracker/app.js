@@ -471,6 +471,52 @@
     if (document.hidden) flushPendingPublish();
   });
 
+  // 記住現在 .content 捲到哪裡，接下來這一小段時間內只要發現它被意外
+  // 拉回頂端（不是使用者自己滑的）就立刻拉回原本的位置；一旦偵測到
+  // 使用者自己造成的捲動（捲動位置變成不是 0、也不是我們剛拉回去的
+  // 那個值），代表使用者自己接手了，立刻停止、不再插手。用在兩個
+  // 情境：雲端同步完成那一刻、還有手機鍵盤彈出/收合前後——這兩種情況
+  // 都「可能」把 .content 的捲動位置意外歸零（同步是平台重新套用整份
+  // 畫面；鍵盤則是 iOS 用 100dvh 算的 .phone 高度一縮一放，底層瀏覽器
+  // 重新排版時把捲動狀態清掉），但不是每次都會、也不是每次都剛好卡在
+  // 同一個時間點發生，單次檢查常常抓不到，才需要這樣持續盯一段時間。
+  function guardScrollPosition(durationMs, knownScrollTop) {
+    const watchEl = document.querySelector(".content");
+    if (!watchEl) return;
+    // 预设读「現在」的捲動位置（focusin/focusout 當下、還沒被任何非同步
+    // 重排影響，讀到的就是使用者原本停留的位置）；publishNow() 則是在
+    // await 發布完成之後才會跑到這裡，現在讀到的可能已經被平台重設成
+    // 0 了，所以改讓它把發布前記住的那個位置傳進來用。
+    const scrollTop = typeof knownScrollTop === "number" ? knownScrollTop : watchEl.scrollTop;
+    if (scrollTop <= 0) return;
+    let watching = true;
+    const onUserScroll = () => {
+      if (watchEl.scrollTop !== 0 && watchEl.scrollTop !== scrollTop) watching = false;
+    };
+    watchEl.addEventListener("scroll", onUserScroll, { passive: true });
+    const deadline = Date.now() + durationMs;
+    const tick = () => {
+      if (!watching || Date.now() > deadline) {
+        watchEl.removeEventListener("scroll", onUserScroll);
+        return;
+      }
+      if (watchEl.scrollTop === 0) watchEl.scrollTop = scrollTop;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  // 點進欄位、點掉鍵盤都可能讓 iOS 把 .content 的捲動位置意外歸零
+  // （見 guardScrollPosition 的說明），用 focusin/focusout 在 .content
+  // 這一層代理監聽，涵蓋目前畫面上所有欄位，也涵蓋之後動態產生的
+  // （例如彈窗、一次新增多筆清單裡的欄位）。
+  document.addEventListener("focusin", (e) => {
+    if (e.target.closest(".content")) guardScrollPosition(1200);
+  }, true);
+  document.addEventListener("focusout", (e) => {
+    if (e.target.closest(".content")) guardScrollPosition(1200);
+  }, true);
+
   async function publishNow() {
     if (!cloudApi) return;
 
@@ -490,8 +536,7 @@
     const RESTORABLE_TAGS = ["INPUT", "SELECT", "TEXTAREA"];
     const activeEl = document.activeElement;
     const activeId = (activeEl && RESTORABLE_TAGS.includes(activeEl.tagName)) ? activeEl.id : null;
-    const contentEl = document.querySelector(".content");
-    const scrollTop = contentEl ? contentEl.scrollTop : 0;
+    const scrollTopBefore = document.querySelector(".content")?.scrollTop || 0;
 
     try {
       const html = "<!doctype html>\n" + document.documentElement.outerHTML;
@@ -507,36 +552,7 @@
         const el = document.getElementById(activeId);
         if (el) el.focus({ preventScroll: true });
       }
-      // 同理，只在捲動位置被平台同步意外歸零時才拉回來；使用者自己在
-      // 等待發布完成的這段時間捲去別的地方，不要打斷他、把畫面拉走。
-      // 平台把畫面同步回最新版本的動作不保證跟 publish() 這個 promise
-      // resolve 同步完成——有時候晚一點點才真的把 .content 捲動位置
-      // 歸零，只在這裡檢查一次會抓不到，過一下子使用者就看到畫面自己
-      // 跳回頂端（這就是這個毛病一直斷斷續續又出現的原因）。改成接下來
-      // 這一小段時間內持續盯著：只要還是原本那個 scrollTop 被歸零，就
-      // 立刻拉回去；一旦偵測到使用者自己造成的 scroll（捲動位置變成
-      // 不是 0、也不是我們剛拉回去的那個值），代表使用者自己接手了，
-      // 立刻停止、不再插手。
-      if (scrollTop > 0) {
-        const watchEl = document.querySelector(".content");
-        if (watchEl) {
-          let watching = true;
-          const onUserScroll = () => {
-            if (watchEl.scrollTop !== 0 && watchEl.scrollTop !== scrollTop) watching = false;
-          };
-          watchEl.addEventListener("scroll", onUserScroll, { passive: true });
-          const deadline = Date.now() + 1500;
-          const tick = () => {
-            if (!watching || Date.now() > deadline) {
-              watchEl.removeEventListener("scroll", onUserScroll);
-              return;
-            }
-            if (watchEl.scrollTop === 0) watchEl.scrollTop = scrollTop;
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        }
-      }
+      if (scrollTopBefore > 0) guardScrollPosition(1500, scrollTopBefore);
     }
   }
 
