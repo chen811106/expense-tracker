@@ -510,6 +510,11 @@ body{
 }
 .total-row strong{ color: var(--text-primary); font-size: 16px; }
 
+/* 首頁「本月生活結餘」：跟其他頁籤的總計列（帳戶總餘額、信用卡未出帳
+   合計等）放在一起看起來太搶眼，縮小一點讓它跟上面摘要卡的層級更接近 */
+.total-row-sm{ margin-top: 2px; padding-top: 8px; font-size: 12px; }
+.total-row-sm strong{ font-size: 13px; }
+
 .section-actions{ display: flex; align-items: center; gap: 8px; }
 
 .add-mini{
@@ -731,7 +736,11 @@ body{
   display: flex;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  padding: 8px 6px calc(10px + env(safe-area-inset-bottom));
+  /* 底下多留一點空間：有些手機瀏覽器／預覽框的工具列會蓋住畫面最
+     下緣，底部導覽剛好貼齊畫面底部時，分頁按鈕會被蓋住一截，要先把
+     頁面往上拉才點得到。多留的這圈空間讓按鈕離畫面最底部有緩衝，
+     不用先手動滑動就能點。 */
+  padding: 8px 6px calc(26px + env(safe-area-inset-bottom));
 }
 .nav-btn{
   flex: 1;
